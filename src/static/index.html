@@ -1,0 +1,166 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Telematics Dashboard</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  </head>
+  <body>
+    <div class="max-w-6xl mx-auto p-6">
+      <div class="flex items-center justify-between mb-6">
+        <h2 class="text-2xl font-semibold">Telematics Dashboard</h2>
+        <button id="create" class="px-3 py-2 rounded bg-indigo-600 text-white hover:bg-indigo-700">Create Demo Driver</button>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6" id="stats">
+        <div class="p-4 border rounded">
+          <div class="text-sm text-gray-500">Risk Score</div>
+          <div id="stat-risk" class="text-3xl font-semibold">-</div>
+        </div>
+        <div class="p-4 border rounded">
+          <div class="text-sm text-gray-500">Premium</div>
+          <div id="stat-premium" class="text-3xl font-semibold">-</div>
+        </div>
+        <div class="p-4 border rounded">
+          <div class="text-sm text-gray-500">Avg Speed (last day)</div>
+          <div id="stat-speed" class="text-3xl font-semibold">-</div>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
+        <div class="p-4 border rounded">
+          <div class="flex items-center justify-between mb-2">
+            <h3 class="font-medium">Speed & Risk</h3>
+            <select id="driverSelect" class="border rounded px-2 py-1"></select>
+          </div>
+          <canvas id="speedChart" height="140"></canvas>
+        </div>
+        <div class="p-4 border rounded">
+          <h3 class="font-medium mb-2">Event Rates</h3>
+          <canvas id="rateChart" height="140"></canvas>
+        </div>
+      </div>
+
+      <div class="p-4 border rounded">
+        <h3 class="font-medium mb-2">Drivers</h3>
+        <table class="min-w-full text-sm">
+          <thead class="bg-gray-50">
+            <tr><th class="text-left p-2">ID</th><th class="text-left p-2">Name</th><th class="text-left p-2">Base</th><th class="text-left p-2">Risk</th><th class="text-left p-2">Premium</th><th class="text-left p-2">Actions</th></tr>
+          </thead>
+          <tbody id="drivers"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <script>
+      const api = location.origin;
+      let speedChart, rateChart;
+      const sel = document.getElementById('driverSelect');
+
+      function upsertOption(id, name){
+        if (![...sel.options].some(o=>+o.value===id)){
+          const opt = document.createElement('option');
+          opt.value = id; opt.textContent = `${id} • ${name}`; sel.appendChild(opt);
+        }
+        if (!sel.value) sel.value = id;
+      }
+
+      function renderDriversTable(data){
+        const tbody = document.getElementById('drivers');
+        tbody.innerHTML = '';
+        for(const d of data){
+          upsertOption(d.id, d.name);
+          const tr = document.createElement('tr');
+          tr.className = 'border-t';
+          tr.innerHTML = `<td class='p-2'>${d.id}</td><td class='p-2'>${d.name}</td><td class='p-2'>${d.base_premium.toFixed(2)}</td><td class='p-2'>${d.risk_score.toFixed(1)}</td><td class='p-2'>${d.current_premium.toFixed(2)}</td><td class='p-2'><button data-id='${d.id}' class='px-2 py-1 rounded border'>Recompute</button></td>`;
+          tbody.appendChild(tr);
+        }
+        tbody.querySelectorAll('button').forEach(btn=>{
+          btn.onclick = async (e)=>{
+            const id = e.target.getAttribute('data-id');
+            await fetch(`${api}/drivers/${id}/recompute`, {method:'POST'});
+            await refresh();
+          };
+        });
+      }
+
+      function renderCharts(ts){
+        const labels = ts.points.map(p=> new Date(p.ts).toLocaleTimeString());
+        const speeds = ts.points.map(p=> p.avg_speed);
+        const risks = ts.points.map(p=> p.risk_score);
+        const hb = ts.points.map(p=> p.harsh_brake_rate*100);
+        const ha = ts.points.map(p=> p.harsh_accel_rate*100);
+        const sp = ts.points.map(p=> p.speeding_rate*100);
+
+        document.getElementById('stat-speed').textContent = speeds.length? (speeds[speeds.length-1]).toFixed(1):'-';
+        document.getElementById('stat-risk').textContent = risks.length? (risks[risks.length-1]).toFixed(1):'-';
+
+        if (speedChart) speedChart.destroy();
+        if (rateChart) rateChart.destroy();
+        const sc = document.getElementById('speedChart');
+        const rc = document.getElementById('rateChart');
+        speedChart = new Chart(sc, {
+          type: 'line',
+          data: { labels, datasets:[
+            { label:'Avg Speed', data: speeds, borderColor:'#4f46e5', backgroundColor:'rgba(79,70,229,0.15)', tension:0.3, fill:true },
+            { label:'Risk Score', data: risks, borderColor:'#dc2626', backgroundColor:'rgba(220,38,38,0.1)', tension:0.3 }
+          ]}, options: { plugins:{ legend:{ display:true } }, scales:{ y:{ beginAtZero:true } } }
+        });
+        rateChart = new Chart(rc, {
+          type: 'bar',
+          data: { labels, datasets:[
+            { label:'Speeding %', data: sp, backgroundColor:'#f59e0b' },
+            { label:'Harsh Brake %', data: hb, backgroundColor:'#ef4444' },
+            { label:'Harsh Accel %', data: ha, backgroundColor:'#10b981' }
+          ]}, options: { plugins:{ legend:{ display:true } }, scales:{ y:{ beginAtZero:true, ticks:{ callback:(v)=> v+"%" } } } }
+        });
+      }
+
+      async function postEvent(driverId, ts, speed, accel){
+        const body = { driver_id: driverId, timestamp: ts.toISOString(), speed_kph: speed, acceleration_mps2: accel,
+          harsh_brake: accel < -3, harsh_accel: accel > 3, speeding: speed > 120, nighttime: ts.getHours() < 6 || ts.getHours() >= 22 };
+        await fetch(`${api}/events`, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) });
+      }
+
+      async function generateDemoEvents(driverId, n=60){
+        const now = new Date();
+        for (let i=0;i<n;i++){
+          const minutesAgo = Math.floor(Math.random()*360); // last 6h
+          const ts = new Date(now.getTime() - minutesAgo*60000);
+          const speed = Math.max(0, Math.min(150, Math.round( Math.random()*150 )));
+          const accel = +(Math.random()*8 - 4).toFixed(2);
+          await postEvent(driverId, ts, speed, accel);
+        }
+      }
+
+      async function refresh(){
+        const r = await fetch(`${api}/drivers`);
+        const drivers = await r.json();
+        renderDriversTable(drivers);
+        const chosen = sel.value || (drivers[0]?.id ?? null);
+        if (!chosen) return;
+        const score = await (await fetch(`${api}/drivers/${chosen}/score`)).json();
+        const premium = await (await fetch(`${api}/drivers/${chosen}/premium`)).json();
+        document.getElementById('stat-premium').textContent = premium.current_premium.toFixed(2);
+        const ts = await (await fetch(`${api}/drivers/${chosen}/timeseries?hours=24&bucket_minutes=60`)).json();
+        renderCharts(ts);
+      }
+
+      sel.onchange = refresh;
+      document.getElementById('create').onclick = async ()=>{
+        const name = `Driver ${Math.floor(Math.random()*1000)}`;
+        const res = await fetch(`${api}/drivers`, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({name, base_premium: 120})});
+        const d = await res.json();
+        await generateDemoEvents(d.id, 80);
+        await fetch(`${api}/drivers/${d.id}/recompute`, {method:'POST'});
+        sel.value = d.id;
+        await refresh();
+      };
+      refresh();
+    </script>
+  </body>
+  </html>
+
+

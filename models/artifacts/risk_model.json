@@ -1,0 +1,10 @@
+{
+  "feature_cols": [
+    "avg_speed",
+    "speeding_rate",
+    "harsh_brake_rate",
+    "harsh_accel_rate",
+    "night_rate",
+    "num_events"
+  ]
+}

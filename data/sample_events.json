@@ -1,0 +1,7 @@
+[
+  {"speed_kph": 45, "acceleration_mps2": 0.5, "harsh_brake": false, "harsh_accel": false, "speeding": false, "nighttime": false},
+  {"speed_kph": 130, "acceleration_mps2": 1.2, "harsh_brake": false, "harsh_accel": false, "speeding": true, "nighttime": false},
+  {"speed_kph": 70, "acceleration_mps2": -3.5, "harsh_brake": true, "harsh_accel": false, "speeding": false, "nighttime": true}
+]
+
+
